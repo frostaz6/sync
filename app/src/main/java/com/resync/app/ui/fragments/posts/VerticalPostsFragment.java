@@ -590,6 +590,13 @@ public class VerticalPostsFragment extends BasePostsFragment implements SwipeRef
             LinkHelper.open(getContext(), MaterialPostsHelper.extractOpenUrl(subredditSelectedEvent.subreddit));
             return;
         }
+        // Drawer selections must leave the inbox even if the navigation bar is hidden
+        // or its checked icon is stale. Keep the existing feed fragment and scroll state.
+        if (!subredditSelectedEvent.openExternally
+                && getActivity() instanceof com.resync.app.ui.activities.MainActivity) {
+            com.resync.app.ui.activities.MainActivity main = (com.resync.app.ui.activities.MainActivity) getActivity();
+            if (main.isMessagingSelected()) main.selectNav(R.id.menu_posts);
+        }
         if (subredditSelectedEvent.subreddit.equalsIgnoreCase("random") || subredditSelectedEvent.subreddit.equalsIgnoreCase("random_nsfw")) {
             FragmentUtils.showWithArguments(RandomProgressDialogBottomSheet.class, getParentFragmentManager(), RandomProgressDialogBottomSheet.buildArgs("random_nsfw".equalsIgnoreCase(subredditSelectedEvent.subreddit)));
             return;
