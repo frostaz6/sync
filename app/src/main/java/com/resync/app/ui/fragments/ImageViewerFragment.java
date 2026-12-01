@@ -75,6 +75,7 @@ import com.resync.app.media.imgur.ImgurImageHelper;
 import com.resync.app.model.media.Image;
 import com.resync.app.events.CommentsLoaded;
 import com.resync.app.media.ImageErrors;
+import com.resync.app.media.video.RedditPlayback;
 import com.resync.app.media.ImageUtils;
 import com.resync.app.singletons.BusSingleton;
 import com.resync.app.net.OAuthRequestManager;
@@ -657,9 +658,7 @@ public class ImageViewerFragment extends RedditFragment {
 
         @Override // com.github.chrisbanes.photoview.animation.OnErrorListener
         public void onException(Exception exc) {
-            ImageViewerFragment.this.appendDebugLog("\nException thrown");
-            ImageViewerFragment.this.appendDebugLog("\t" + exc.getClass().getSimpleName());
-            ImageViewerFragment.this.appendDebugLog("\t" + exc.getMessage());
+            ImageViewerFragment.this.appendDebugLog(RedditPlayback.describe(exc));
         }
 
         @Override // com.github.chrisbanes.photoview.animation.OnErrorListener
@@ -669,8 +668,25 @@ public class ImageViewerFragment extends RedditFragment {
 
         @Override // com.github.chrisbanes.photoview.animation.OnErrorListener
         public void onErrorCode(int errorCode) {
-            ImageViewerFragment.this.showError(this.url, errorCode);
-            ImageViewerFragment.this.notifyLoaded();
+            ImageViewerFragment fragment = ImageViewerFragment.this;
+            if (fragment.isDestroyedOrDetached()) return;
+            String fallback = RedditPlayback.fallbackUrl(this.url);
+            if (fallback != null && fragment.getView() != null) {
+                View oldPlayer = fragment.getVideoView();
+                fragment.appendDebugLog("HLS playback failed; retrying once with DASH: " + fallback);
+                fragment.getView().post(() -> {
+                    if (!fragment.isDestroyedOrDetached() && fragment.videoPlayerWrapper != null
+                            && fragment.getVideoView() == oldPlayer) {
+                        fragment.setupStreaming(fallback);
+                    }
+                });
+                return;
+            }
+            fragment.showError(this.url, errorCode);
+            fragment.mErrorButton.setText("Copy debug log");
+            fragment.mErrorButton.setVisibility(View.VISIBLE);
+            fragment.mErrorButton.setOnClickListener(v -> fragment.showPlaybackDiagnostics());
+            fragment.notifyLoaded();
         }
     }
 
@@ -1176,7 +1192,7 @@ public class ImageViewerFragment extends RedditFragment {
             return;
         }
         if (str.contains("v.redd.it")) {
-            String str2 = "https://v.redd.it/" + com.resync.app.util.links.LinkHandler.getRedditVideoId(str) + "/HLSPlaylist.m3u8";
+            String str2 = RedditPlayback.initialUrl(str);
             appendDebugLog("Detected reddit streaming video");
             setupStreaming(str2);
             return;
@@ -1433,7 +1449,30 @@ public class ImageViewerFragment extends RedditFragment {
     }
 
     /* JADX INFO: Access modifiers changed from: private */
+    private void showPlaybackDiagnostics() {
+        if (getActivity() == null || mDebugLogMessage == null) return;
+        android.app.Activity activity = getActivity();
+        String report = "ReSync video playback diagnostics\nAndroid: " + Build.VERSION.RELEASE
+                + " (SDK " + Build.VERSION.SDK_INT + ")\nDevice: " + Build.MANUFACTURER + " "
+                + Build.MODEL + "\nOriginal URL: " + RedditPlayback.redact(this.url) + "\n"
+                + RedditPlayback.redact(mDebugLogMessage.getText().toString());
+        new androidx.appcompat.app.AlertDialog.Builder(activity)
+                .setTitle("Video playback diagnostics")
+                .setMessage(report)
+                .setPositiveButton("Copy", (dialog, which) -> {
+                    android.content.ClipboardManager clipboard = (android.content.ClipboardManager)
+                            activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+                    if (clipboard != null) {
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("ReSync video diagnostics", report));
+                        android.widget.Toast.makeText(activity, "Video diagnostics copied", android.widget.Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
     public void appendDebugLog(String str) {
+        str = RedditPlayback.redact(str);
         if (this.mDebugLogMessage.getText().length() > 0) {
             this.mDebugLogMessage.append("\n");
         }
