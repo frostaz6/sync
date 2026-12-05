@@ -340,9 +340,17 @@ public class PostsRecyclerView extends SyncRecyclerView {
     }
 
     public int scrollToTopInstant() {
+        stopScroll();
         BusSingleton.getBus().post(new StopExoplayerEvent());
         invalidateItemDecorations();
-        getLayoutManager().scrollToPosition(0);
+        RecyclerView.LayoutManager manager = getLayoutManager();
+        if (manager instanceof androidx.recyclerview.widget.LinearLayoutManager) {
+            ((androidx.recyclerview.widget.LinearLayoutManager) manager).scrollToPositionWithOffset(0, 0);
+        } else if (manager instanceof androidx.recyclerview.widget.StaggeredGridLayoutManager) {
+            ((androidx.recyclerview.widget.StaggeredGridLayoutManager) manager).scrollToPositionWithOffset(0, 0);
+        } else if (manager != null) {
+            manager.scrollToPosition(0);
+        }
         return 0;
     }
 

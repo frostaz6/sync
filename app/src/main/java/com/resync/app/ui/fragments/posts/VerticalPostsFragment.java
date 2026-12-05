@@ -62,6 +62,8 @@ public class VerticalPostsFragment extends BasePostsFragment implements SwipeRef
     /* JADX INFO: renamed from: v0, reason: collision with root package name */
     private PostAdapter adapter;
     private Bundle stateBundle = new Bundle();
+    private boolean resetScrollOnNextFeed;
+    private int feedNavigationGeneration;
 
     /* JADX INFO: renamed from: x0, reason: collision with root package name */
     Snackbar restoreSnackbar;
@@ -167,9 +169,22 @@ public class VerticalPostsFragment extends BasePostsFragment implements SwipeRef
 
     /* JADX INFO: Access modifiers changed from: private */
     public /* synthetic */ void lambdaChangeSubredditExpand(String str) {
-        getAppBar().setExpanded(true);
+        // A deliberate feed change must not restore another feed's scroll state.
+        // Returning from the inbox never calls this method, so it retains its position.
+        feedNavigationGeneration++;
+        resetScrollOnNextFeed = true;
+        if (stateBundle != null) stateBundle.remove("SyncRecyclerView");
+        if (savedState != null) savedState.remove("SyncRecyclerView");
+        if (restoreSnackbar != null) {
+            restoreSnackbar.dismiss();
+            restoreSnackbar = null;
+        }
+        recyclerView.scrollToTopInstant();
+        if (getAppBar() != null) getAppBar().setExpanded(true, false);
         BusSingleton.getBus().post(new ShowBottomNavigationEvent());
         super.changeSubreddit(str);
+        // The subreddit can choose a different layout manager during changeSubreddit.
+        recyclerView.scrollToTopInstant();
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -227,9 +242,6 @@ public class VerticalPostsFragment extends BasePostsFragment implements SwipeRef
 
     @Override // com.resync.app.ui.fragments.posts.BasePostsFragment
     public void changeSubreddit(final String str) {
-        if (this.recyclerView.getLayoutManager() instanceof CustomStaggeredGridLayoutManager) {
-            this.recyclerView.smoothScrollToPosition(0);
-        }
         this.recyclerView.post(new Runnable() { // from class: na.j
             @Override // java.lang.Runnable
             public final void run() {
@@ -299,7 +311,17 @@ public class VerticalPostsFragment extends BasePostsFragment implements SwipeRef
         int itemCount = this.adapter.getItemCount();
         this.adapter.setCursor(cursor);
         Bundle bundle3 = this.stateBundle;
-        if (bundle3 == null || !bundle3.containsKey("SyncRecyclerView")) {
+        if (resetScrollOnNextFeed) {
+            // A presenter reset binds a null cursor before the new data arrives.
+            // Keep the reset armed until real posts have been bound.
+            this.recyclerView.scrollToTopInstant();
+            if (cursor != null && this.adapter.getItemCount() > 0) {
+                resetScrollOnNextFeed = false;
+                if (getAppBar() != null && isShownNotHidden()) {
+                    getAppBar().setExpanded(true, false);
+                }
+            }
+        } else if (bundle3 == null || !bundle3.containsKey("SyncRecyclerView")) {
             Bundle bundle4 = this.savedState;
             if (bundle4 != null && bundle4.containsKey("SyncRecyclerView")) {
                 Logger.verbose("VerticalPostsFragment", "Restoring destroy instance");
@@ -590,6 +612,13 @@ public class VerticalPostsFragment extends BasePostsFragment implements SwipeRef
             LinkHelper.open(getContext(), MaterialPostsHelper.extractOpenUrl(subredditSelectedEvent.subreddit));
             return;
         }
+        // Drawer selections must leave the inbox even if the navigation bar is hidden
+        // or its checked icon is stale. Keep the existing feed fragment and scroll state.
+        if (!subredditSelectedEvent.openExternally
+                && getActivity() instanceof com.resync.app.ui.activities.MainActivity) {
+            com.resync.app.ui.activities.MainActivity main = (com.resync.app.ui.activities.MainActivity) getActivity();
+            if (main.isMessagingSelected()) main.selectNav(R.id.menu_posts);
+        }
         if (subredditSelectedEvent.subreddit.equalsIgnoreCase("random") || subredditSelectedEvent.subreddit.equalsIgnoreCase("random_nsfw")) {
             FragmentUtils.showWithArguments(RandomProgressDialogBottomSheet.class, getParentFragmentManager(), RandomProgressDialogBottomSheet.buildArgs("random_nsfw".equalsIgnoreCase(subredditSelectedEvent.subreddit)));
             return;
@@ -661,16 +690,13 @@ public class VerticalPostsFragment extends BasePostsFragment implements SwipeRef
             getAppBar().setExpanded(true, false);
             showBottomNav();
             this.recyclerView.scrollToTopAnimated();
-            this.recyclerView.postDelayed(new Runnable() { // from class: na.f
-                @Override // java.lang.Runnable
-                public final void run() {
-                    VerticalPostsFragment.this.lambdaCollapseAppBar();
-                }
+            final int generation = feedNavigationGeneration;
+            this.recyclerView.postDelayed(() -> {
+                if (generation == feedNavigationGeneration && isAdded()) lambdaCollapseAppBar();
             }, 480L);
-            this.restoreSnackbar = showRestoreScrollSnackbar(new Runnable() { // from class: na.g
-                @Override // java.lang.Runnable
-                public final void run() {
-                    VerticalPostsFragment.this.lambdaRestoreScroll(parcelableOnSaveInstanceState);
+            this.restoreSnackbar = showRestoreScrollSnackbar(() -> {
+                if (generation == feedNavigationGeneration && isAdded()) {
+                    lambdaRestoreScroll(parcelableOnSaveInstanceState);
                 }
             });
         }

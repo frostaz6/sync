@@ -54,6 +54,9 @@ public class MainActivity extends BaseMaterialActivity implements VideoProvider,
     private boolean exitPressed = false;
 
     Integer pendingMessagingSection;
+    private boolean inboxSelected;
+    private MessagingFragment pendingMessagingFragment;
+    private androidx.activity.OnBackPressedCallback inboxBackCallback;
 
     @BindView(R.id.drawer)
     SyncDrawerLayout drawer;
@@ -83,7 +86,8 @@ public class MainActivity extends BaseMaterialActivity implements VideoProvider,
     }
 
     private MessagingFragment getMessagingFragment() {
-        return (MessagingFragment) getSupportFragmentManager().findFragmentByTag("messaging");
+        MessagingFragment fragment = (MessagingFragment) getSupportFragmentManager().findFragmentByTag("messaging");
+        return fragment != null ? fragment : pendingMessagingFragment;
     }
 
     private VerticalPostsFragment getPostsFragment() {
@@ -100,13 +104,14 @@ public class MainActivity extends BaseMaterialActivity implements VideoProvider,
 
     private void handleMessagingIntent(Intent intent) {
         if (intent != null && intent.hasExtra("messaging")) {
+            int section = intent.getIntExtra("messaging", 1);
             intent.removeExtra("messaging");
             ((NotificationManager) getActivity().getSystemService("notification")).cancel(1);
             if (!hasNavBar()) {
                 MessagingActivity.start(getActivity());
                 return;
             }
-            this.pendingMessagingSection = Integer.valueOf(intent.getIntExtra("messaging", 1));
+            this.pendingMessagingSection = Integer.valueOf(section);
             if (getMessagingFragment() != null) {
                 getMessagingFragment().changeSection(this.pendingMessagingSection.intValue());
                 this.pendingMessagingSection = null;
@@ -164,11 +169,10 @@ public class MainActivity extends BaseMaterialActivity implements VideoProvider,
         Integer num = this.pendingMessagingSection;
         MessagingFragment messagingFragment = MessagingFragment.newInstance(num != null ? num.intValue() : 0);
         this.pendingMessagingSection = null;
-        getSupportFragmentManager().beginTransaction().hide(getPostsFragment()).add(getContentId(), messagingFragment, "messaging").runOnCommit(new Runnable() { // from class: m9.h
-            @Override // java.lang.Runnable
-            public final void run() {
-                MainActivity.this.onExpandAppBar();
-            }
+        pendingMessagingFragment = messagingFragment;
+        getSupportFragmentManager().beginTransaction().hide(getPostsFragment()).add(getContentId(), messagingFragment, "messaging").runOnCommit(() -> {
+            pendingMessagingFragment = null;
+            if (inboxSelected) onExpandAppBar();
         }).commit();
     }
 
@@ -207,8 +211,8 @@ public class MainActivity extends BaseMaterialActivity implements VideoProvider,
     }
 
     public int getSelectedNavId() {
-        SyncNavigationRailView syncNavigationRailView = this.navigationRail;
-        return syncNavigationRailView != null ? syncNavigationRailView.getSelectedItemId() : this.bottomNavigationView.getVisibility() == 0 ? this.bottomNavigationView.getSelectedItemId() : R.id.menu_posts;
+        // The page is the source of truth, not the checked menu icon or bar visibility.
+        return inboxSelected ? R.id.menu_messages : R.id.menu_posts;
     }
 
     @Override // com.resync.app.ui.interfaces.PostHost
@@ -242,15 +246,19 @@ public class MainActivity extends BaseMaterialActivity implements VideoProvider,
             StaticToast.show(getActivity(), R.string.common_generic_error_logged_out);
             return false;
         }
-        if (isMessagingSelected()) {
-            getMessagingFragment().scrollToTop();
+        VerticalPostsFragment posts = getPostsFragment();
+        if (posts == null || getSupportFragmentManager().isStateSaved()) return false;
+        MessagingFragment messaging = getMessagingFragment();
+        if (inboxSelected && messaging != null) {
+            if (messaging.getView() != null) messaging.scrollToTop();
             return true;
         }
-        if (getMessagingFragment() == null) {
+        setInboxSelected(true);
+        if (messaging == null) {
             addMessagingFragment();
         } else {
             Logger.verbose(LOG_TAG, "Showing MessagingFragment");
-            getSupportFragmentManager().beginTransaction().hide(getPostsFragment()).show(getMessagingFragment()).commit();
+            getSupportFragmentManager().beginTransaction().hide(posts).show(messaging).commit();
         }
         return true;
     }
@@ -302,12 +310,36 @@ public class MainActivity extends BaseMaterialActivity implements VideoProvider,
 
     @Override // com.resync.app.ui.interfaces.PostHost
     public void showPosts() {
-        if (isPostsSelected()) {
-            getPostsFragment().scrollToTop();
-        } else {
-            Logger.verbose(LOG_TAG, "Showing VerticalPostsFragment");
-            getSupportFragmentManager().beginTransaction().hide(getMessagingFragment()).show(getPostsFragment()).commit();
+        returnToPosts(true);
+    }
+
+    private void syncNavSelection() {
+        int id = getSelectedNavId();
+        if (navigationRail != null) navigationRail.setSelected(id);
+        if (bottomNavigationView != null) bottomNavigationView.setSelected(id);
+    }
+
+    private void setInboxSelected(boolean selected) {
+        inboxSelected = selected;
+        if (inboxBackCallback != null) inboxBackCallback.setEnabled(selected);
+        syncNavSelection();
+    }
+
+    private void returnToPosts(boolean scrollIfAlreadySelected) {
+        VerticalPostsFragment posts = getPostsFragment();
+        if (posts == null || getSupportFragmentManager().isStateSaved()) return;
+        MessagingFragment messaging = getMessagingFragment();
+        boolean switching = inboxSelected || posts.isHidden()
+                || (messaging != null && !messaging.isHidden());
+        if (!switching) {
+            if (scrollIfAlreadySelected && posts.getView() != null) posts.scrollToTop();
+            syncNavSelection();
+            return;
         }
+        setInboxSelected(false);
+        androidx.fragment.app.FragmentTransaction transaction = getSupportFragmentManager().beginTransaction();
+        if (messaging != null) transaction.hide(messaging);
+        transaction.show(posts).commit();
     }
 
     public void clearSidebar() {
@@ -325,11 +357,11 @@ public class MainActivity extends BaseMaterialActivity implements VideoProvider,
     }
 
     public void selectNav(int navItemId) {
-        SyncNavigationRailView syncNavigationRailView = this.navigationRail;
-        if (syncNavigationRailView != null) {
-            syncNavigationRailView.setSelected(navItemId);
-        } else if (this.bottomNavigationView.getVisibility() == 0) {
-            this.bottomNavigationView.setSelected(navItemId);
+        // setSelected() only checks a menu item; it never runs the selection listener.
+        if (navItemId == R.id.menu_posts) {
+            returnToPosts(false);
+        } else if (navItemId == R.id.menu_messages) {
+            showMessaging();
         }
     }
 
@@ -365,26 +397,22 @@ public class MainActivity extends BaseMaterialActivity implements VideoProvider,
         if (findViewById(R.id.second_pane) != null && getTabbedCommentsFragment() == null) {
             addTabbedComments();
         }
-        if (bundle != null && bundle.containsKey("nav")) {
-            final int savedNavId = bundle.getInt("nav");
-            bundle.remove("nav");
-            SyncNavigationRailView syncNavigationRailView = this.navigationRail;
-            if (syncNavigationRailView != null) {
-                syncNavigationRailView.post(new Runnable() { // from class: m9.l
-                    @Override // java.lang.Runnable
-                    public final void run() {
-                        MainActivity.this.selectRailItem(savedNavId);
-                    }
-                });
-            } else if (this.bottomNavigationView.getVisibility() == 0) {
-                this.bottomNavigationView.post(new Runnable() { // from class: m9.k
-                    @Override // java.lang.Runnable
-                    public final void run() {
-                        MainActivity.this.selectBottomItem(savedNavId);
-                    }
-                });
+        // FragmentManager restores the real visible page. Older builds saved "messages"
+        // even when that fragment was hidden, so never restore selection from that stale flag.
+        MessagingFragment restoredInbox = getMessagingFragment();
+        inboxSelected = restoredInbox != null && !restoredInbox.isHidden();
+        inboxBackCallback = new androidx.activity.OnBackPressedCallback(inboxSelected) {
+            @Override public void handleOnBackPressed() {
+                if (areAnyPanelsOpen()) closePanels();
+                else returnToPosts(false);
             }
-        }
+        };
+        getOnBackPressedDispatcher().addCallback(this, inboxBackCallback);
+        findViewById(getContentId()).post(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (inboxSelected && !hasNavBar()) returnToPosts(false);
+            else syncNavSelection();
+        });
         if (bundle == null) {
             showAd(); // ads removed
             // Shutdown nag removed: the original shows ClosingBottomSheetFragment ("Sync will shut
@@ -482,11 +510,7 @@ public class MainActivity extends BaseMaterialActivity implements VideoProvider,
 
     @Override // com.resync.app.ui.activities.BaseMaterialActivity, com.resync.app.ui.activities.BaseActivity, androidx.activity.ComponentActivity, androidx.core.app.ComponentActivity, android.app.Activity
     public void onSaveInstanceState(Bundle bundle) {
-        if (getMessagingFragment() == null || !getMessagingFragment().isAdded()) {
-            bundle.putInt("nav", R.id.menu_posts);
-        } else {
-            bundle.putInt("nav", R.id.menu_messages);
-        }
+        bundle.putInt("nav", getSelectedNavId());
         super.onSaveInstanceState(bundle);
     }
 
