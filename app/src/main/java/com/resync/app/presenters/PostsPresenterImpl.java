@@ -70,6 +70,7 @@ public class PostsPresenterImpl implements PostsPresenter {
     private String sort;
 
     private PostsInfo postsInfo;
+    private OAuthPostsRequest activePostsRequest;
 
     private Subreddit subredditData;
     private boolean started;
@@ -172,12 +173,15 @@ public class PostsPresenterImpl implements PostsPresenter {
 
     /* JADX INFO: compiled from: PostsPresenterImpl.java */
     class LivePostsResponseListener implements Response.Listener<PostsInfo> {
+        private final long generation = presenterTag;
         LivePostsResponseListener() {
         }
 
         @Override // com.android.volley.Response.Listener
         /* JADX INFO: renamed from: a, reason: merged with bridge method [inline-methods] */
         public void onResponse(PostsInfo postsInfo) {
+            if (generation != presenterTag) return;
+            activePostsRequest = null;
             PostsPresenterImpl.this.setPostsInfo(postsInfo);
             Logger.verbose("PostsPresenterImpl", "Live posts loaded: " + PostsPresenterImpl.this.presenterTag);
             if (PostsPresenterImpl.this.cursorLoader == null && PostsPresenterImpl.this.loaderListener == null) {
@@ -188,12 +192,28 @@ public class PostsPresenterImpl implements PostsPresenter {
 
     /* JADX INFO: compiled from: PostsPresenterImpl.java */
     class LivePostsErrorListener implements Response.ErrorListener {
-        LivePostsErrorListener() {
+        private final long generation = presenterTag;
+        private final boolean refresh;
+        private final boolean retried;
+        LivePostsErrorListener(boolean refresh, boolean retried) {
+            this.refresh = refresh;
+            this.retried = retried;
         }
 
         @Override // com.android.volley.Response.ErrorListener
         public void onErrorResponse(VolleyError volleyError) {
+            if (generation != presenterTag) return;
+            activePostsRequest = null;
             Logger.verbose("PostsPresenterImpl", "Live posts error!");
+            if (!retried && volleyError instanceof OAuthPostsRequest.EmptyFeedError) {
+                requestLivePosts(refresh, true);
+                return;
+            }
+            setLoading(false, false);
+            if (OAuthPostsRequest.isPrimaryFeed(getSubredditName()) && isCursorEmpty()) {
+                // The request left the old database rows untouched; make them visible if available.
+                loadCursor();
+            }
             PostsPresenterImpl.this.onLoadError(volleyError);
         }
     }
@@ -278,8 +298,9 @@ public class PostsPresenterImpl implements PostsPresenter {
         Loader.OnLoadCompleteListener onLoadCompleteListener;
         Logger.verbose("PostsPresenterImpl", "Resetting presenter");
         this.expanded = true;
-        this.postsInfo.reset();
         cancelAllRequests();
+        // Never share mutable pagination state with an old in-flight feed request.
+        this.postsInfo = new PostsInfo();
         CursorLoader cursorLoader = this.cursorLoader;
         if (cursorLoader != null && (onLoadCompleteListener = this.loaderListener) != null) {
             cursorLoader.unregisterListener(onLoadCompleteListener);
@@ -320,6 +341,10 @@ public class PostsPresenterImpl implements PostsPresenter {
     }
 
     public void cancelAllRequests() {
+        if (activePostsRequest != null) {
+            activePostsRequest.cancel();
+            activePostsRequest = null;
+        }
         Logger.verbose("PostsPresenterImpl", "Cancelling all requests: " + this.presenterTag);
         RedditApplication.mainRequestQueue.cancelAll((RequestQueue.RequestFilter) new TagRequestFilter(Long.valueOf(this.presenterTag)));
         RedditApplication.oauthRequestQueue.cancelAll((RequestQueue.RequestFilter) new TagRequestFilter(Long.valueOf(this.presenterTag)));
@@ -348,7 +373,8 @@ public class PostsPresenterImpl implements PostsPresenter {
     public boolean isRequestInFlight() {
         Logger.verbose("loading", "Checking loading");
         TagRequestFilter tagRequestFilter = new TagRequestFilter(Long.valueOf(this.presenterTag));
-        return RedditApplication.bTracker.isRequestInFlight(tagRequestFilter) || RedditApplication.cTracker.isRequestInFlight(tagRequestFilter);
+        return (activePostsRequest != null && !activePostsRequest.isCanceled())
+                || RedditApplication.bTracker.isRequestInFlight(tagRequestFilter) || RedditApplication.cTracker.isRequestInFlight(tagRequestFilter);
     }
 
     public long getLastLinkClickTime() {
@@ -364,7 +390,8 @@ public class PostsPresenterImpl implements PostsPresenter {
         PostsView postsView;
         PostsInfo postsInfo;
         TagRequestFilter tagRequestFilter = new TagRequestFilter(Long.valueOf(this.presenterTag));
-        return RedditApplication.bTracker.isRequestInFlight(tagRequestFilter) || RedditApplication.cTracker.isRequestInFlight(tagRequestFilter) || ((postsView = this.view) != null && postsView.isLoadingViewActive()) || ((postsInfo = this.postsInfo) != null && postsInfo.stagnant);
+        return (activePostsRequest != null && !activePostsRequest.isCanceled())
+                || RedditApplication.bTracker.isRequestInFlight(tagRequestFilter) || RedditApplication.cTracker.isRequestInFlight(tagRequestFilter) || ((postsView = this.view) != null && postsView.isLoadingViewActive()) || ((postsInfo = this.postsInfo) != null && postsInfo.stagnant);
     }
 
     public PostsInfo getPostsInfo() {
@@ -381,11 +408,20 @@ public class PostsPresenterImpl implements PostsPresenter {
     }
 
     public void requestLivePosts(boolean z) {
-        if (TestUtils.isRobolectric()) {
+        requestLivePosts(z, false);
+    }
+
+    private void requestLivePosts(boolean refresh, boolean retried) {
+        if (TestUtils.isRobolectric() || (activePostsRequest != null && !activePostsRequest.isCanceled())) {
             return;
         }
         Context context = this.context;
-        OAuthRequestManager.send(context, new OAuthPostsRequest(context, Long.valueOf(this.presenterTag), getSubredditName(), getSort(), getAccess(), getPostsInfo(), z, true, new LivePostsResponseListener(), new LivePostsErrorListener()));
+        OAuthPostsRequest request = new OAuthPostsRequest(context, Long.valueOf(this.presenterTag),
+                getSubredditName(), getSort(), getAccess(), getPostsInfo(), refresh, !retried,
+                new LivePostsResponseListener(), new LivePostsErrorListener(refresh, retried));
+        request.setEmptyFeedRetry(retried);
+        activePostsRequest = request;
+        OAuthRequestManager.send(context, request);
     }
 
     @Override // com.resync.app.presenters.BaseCursorPresenter
