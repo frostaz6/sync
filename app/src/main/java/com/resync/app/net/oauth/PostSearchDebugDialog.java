@@ -92,6 +92,10 @@ final class PostSearchDebugDialog {
     }
 
     static void show(Context requestContext, String text) {
+        show(requestContext, text, "Post search error — copy diagnostics");
+    }
+
+    static void show(Context requestContext, String text, String title) {
         Activity activity = ContextHelper.getBaseActivity(requestContext);
         if (activity == null) activity = RedditApplication.getCurrentActivity();
         if (activity == null) return;
@@ -101,15 +105,15 @@ final class PostSearchDebugDialog {
             AlertDialog current = activeDialog == null ? null : activeDialog.get();
             if (current != null && current.isShowing()) return;
             AlertDialog dialog = AlertDialogHelper.newBuilder(ui)
-                    .setTitle("Post search error — copy diagnostics")
+                    .setTitle(title)
                     .setMessage(text)
                     .setPositiveButton("Copy", (d, which) -> {
                         ClipboardManager clipboard = (ClipboardManager)
                                 ui.getSystemService(Context.CLIPBOARD_SERVICE);
                         if (clipboard != null) {
                             clipboard.setPrimaryClip(ClipData.newPlainText(
-                                    "ReSync search diagnostic", text));
-                            Toast.makeText(ui, "Search diagnostics copied", Toast.LENGTH_SHORT).show();
+                                    "ReSync diagnostic", text));
+                            Toast.makeText(ui, "Diagnostics copied", Toast.LENGTH_SHORT).show();
                         }
                     })
                     .setNegativeButton("Close", (d, which) -> d.dismiss())
