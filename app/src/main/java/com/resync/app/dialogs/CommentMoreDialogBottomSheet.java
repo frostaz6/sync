@@ -182,7 +182,12 @@ public class CommentMoreDialogBottomSheet extends AbstractSelectionDialogBottomS
         } else if (item.equals(this.editOption)) {
             try {
                 Post post = this.comment;
-                EditFragment.newCommentInstance(null, post, post).show(getChildFragmentManager(), "EditFragment");
+                // The menu dismisses itself after this action. A child dialog would be
+                // destroyed with it; the editor must be a sibling in the host manager.
+                androidx.fragment.app.FragmentManager manager = getParentFragmentManager();
+                if (!manager.isStateSaved() && manager.findFragmentByTag("EditFragment") == null) {
+                    EditFragment.newCommentInstance(null, post, post).show(manager, "EditFragment");
+                }
             } catch (Exception e) {
                 CrashlyticsHelper.logException(e);
                 Logger.logException(e);
