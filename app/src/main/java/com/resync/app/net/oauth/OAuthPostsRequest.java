@@ -328,7 +328,7 @@ public class OAuthPostsRequest extends RedditRequest<PostsInfo> {
 
     @Override
     public VolleyError parseNetworkError(VolleyError error) {
-        if (primaryFeed) {
+        if (!searchDiagnostics) {
             feedDiagnostic = describeFeed(error == null ? null : error.networkResponse,
                     error == null ? "Unknown error" : error.getClass().getSimpleName(), -1, -1);
         }
@@ -344,7 +344,7 @@ public class OAuthPostsRequest extends RedditRequest<PostsInfo> {
     public void deliverError(VolleyError error) {
         if (isCanceled()) return;
         super.deliverError(error);
-        if (primaryFeed && !isCanceled() && (!(error instanceof EmptyFeedError) || emptyFeedRetry)) {
+        if (!searchDiagnostics && !isCanceled() && (!(error instanceof EmptyFeedError) || emptyFeedRetry)) {
             String diagnostic = feedDiagnostic;
             if (diagnostic == null) diagnostic = describeFeed(error == null ? null : error.networkResponse,
                     error == null ? "Unknown error" : error.getClass().getSimpleName(), -1, -1);
@@ -439,6 +439,11 @@ public class OAuthPostsRequest extends RedditRequest<PostsInfo> {
                 obj2 = nullCarry;
             }
             Object nullObj = obj2;
+            int parsedRows = arrayList.size();
+            if (firstPage && jSONArray.length() > 0 && parsedRows == 0) {
+                feedDiagnostic = describeFeed(networkResponse, "No posts could be parsed; cache preserved", jSONArray.length(), 0);
+                return Response.error(new ParseError(new IllegalStateException("No listing rows parsed")));
+            }
             ContentValues[] contentValuesArrA = ContentValuesListHelper.attachListMetadata(arrayList, this.subreddit, this.postsInfo.count + 1);
             // Validate pagination before touching the cache.
             JSONObject listingData = jSONObject.getJSONObject("data");
@@ -456,7 +461,7 @@ public class OAuthPostsRequest extends RedditRequest<PostsInfo> {
                 info.networkTimeMs = networkResponse.networkTimeMs;
                 info.requestDuration = jCurrentTimeMillis2 - jCurrentTimeMillis;
                 info.after = nextAfter;
-                this.postsInfo.count += arrayList.size();
+                this.postsInfo.count += parsedRows;
                 this.postsInfo.page++;
                 Logger.verbose("New count:  " + this.postsInfo.count);
                 Logger.verbose("Inserted:  " + iBulkInsert);
@@ -473,7 +478,7 @@ public class OAuthPostsRequest extends RedditRequest<PostsInfo> {
             }
             return Response.success(this.postsInfo, HttpHeaderParser.parseCacheHeaders(networkResponse));
         } catch (JSONException | RuntimeException e) {
-            if (primaryFeed) feedDiagnostic = describeFeed(networkResponse,
+            if (!searchDiagnostics) feedDiagnostic = describeFeed(networkResponse,
                     "Listing parse failure: " + e.getClass().getSimpleName(), -1, -1);
             return Response.error(new ParseError(e));
         }
