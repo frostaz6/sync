@@ -226,6 +226,8 @@ public class PostsAppBarLayout extends CustomAppBarLayout implements AppBarLayou
         this.collapsingToolbar = (CollapsingToolbarLayout) findViewById(com.resync.app.R.id.collapsing_toolbar);
         addOnOffsetChangedListener(this);
         getToolbar().setOnMenuItemClickListener(this);
+        getToolbar().getMenu().add(0, 0x4f524553, 100, "Feed diagnostics")
+                .setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_NEVER);
         getToolbar().setNavigationOnClickListener(new NavigationClickListener());
         if (TabletHelper.isTabletMode()) {
             getToolbar().setNavigationOnClickListener(null);
@@ -279,6 +281,11 @@ public class PostsAppBarLayout extends CustomAppBarLayout implements AppBarLayou
 
     @Override // androidx.appcompat.widget.Toolbar.OnMenuItemClickListener
     public boolean onMenuItemClick(MenuItem menuItem) {
+        if (menuItem.getItemId() == 0x4f524553) {
+            com.resync.app.net.oauth.PostSearchDebugDialog.show(getContext(),
+                    com.resync.app.util.FeedTrace.snapshot(), "Feed diagnostics — copy report");
+            return true;
+        }
         if (menuItem.getItemId() == com.resync.app.R.id.menu_search) {
             FragmentUtils.showWithArguments(SubredditsBottomSheetFragment.class, ContextHelper.getFragmentManager(getContext()), SubredditsBottomSheetFragment.buildArgs());
             return true;

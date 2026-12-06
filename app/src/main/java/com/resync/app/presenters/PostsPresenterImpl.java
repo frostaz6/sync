@@ -138,6 +138,7 @@ public class PostsPresenterImpl implements PostsPresenter {
         public void onResponse(Subreddit subreddit) {
             if (destroyed || generation != presenterTag) return;
             activeInfoRequest = null;
+            com.resync.app.util.FeedTrace.add("Metadata response");
             if (subreddit == null || (subreddit.data == null && subreddit.errorCode != 403
                     && !"Listing".equalsIgnoreCase(subreddit.kind))) {
                 requestLivePosts(refresh);
@@ -222,6 +223,7 @@ public class PostsPresenterImpl implements PostsPresenter {
             if (destroyed || generation != presenterTag) return;
             activePostsRequest = null;
             PostsPresenterImpl.this.setPostsInfo(postsInfo);
+            com.resync.app.util.FeedTrace.add("Listing delivered inserted=" + postsInfo.insertCount + " page=" + postsInfo.page);
             setLoading(false, false);
             Logger.verbose("PostsPresenterImpl", "Live posts loaded: " + PostsPresenterImpl.this.presenterTag);
             if (started) {
@@ -307,6 +309,7 @@ public class PostsPresenterImpl implements PostsPresenter {
 
     @Override // com.resync.app.presenters.PostsPresenter
     public void changeSubreddit(Bundle bundle, String str, String str2, String str3) {
+        com.resync.app.util.FeedTrace.add("Switch to " + com.resync.app.util.FeedTrace.feed(str));
         bundle.remove("subreddit");
         bundle.putString("subreddit", str);
         bundle.remove("access");
@@ -340,6 +343,7 @@ public class PostsPresenterImpl implements PostsPresenter {
 
     @Override // com.resync.app.presenters.BasePresenter
     public void reset() {
+        com.resync.app.util.FeedTrace.add("Reset generation=" + presenterTag);
         Logger.verbose("PostsPresenterImpl", "Resetting presenter");
         this.expanded = true;
         cancelAllRequests();
@@ -465,6 +469,8 @@ public class PostsPresenterImpl implements PostsPresenter {
                 new LivePostsResponseListener(), new LivePostsErrorListener(refresh, retried));
         request.setEmptyFeedRetry(retried);
         activePostsRequest = request;
+        com.resync.app.util.FeedTrace.add("Listing request feed=" + com.resync.app.util.FeedTrace.feed(subreddit)
+                + " sort=" + access + " generation=" + presenterTag + " refresh=" + refresh);
         OAuthRequestManager.send(context, request);
         final long generation = presenterTag;
         feedHandler.postDelayed(() -> {
@@ -500,6 +506,8 @@ public class PostsPresenterImpl implements PostsPresenter {
         if (cursor != null && !cursor.isClosed()) {
             Logger.verbose("PostsPresenterImpl", "Loaded: " + cursor.getCount());
         }
+        com.resync.app.util.FeedTrace.add("Cursor delivery feed=" + com.resync.app.util.FeedTrace.feed(subreddit)
+                + " rows=" + (cursor == null ? -1 : cursor.getCount()));
         updateViewCursor(cursor, setCursor(cursor));
         setLoading(false, isRequestInFlight());
         PostsInfo postsInfo = this.postsInfo;
@@ -567,6 +575,7 @@ public class PostsPresenterImpl implements PostsPresenter {
             OAuthSubredditInfoRequest info = new OAuthSubredditInfoRequest(context, Long.valueOf(this.presenterTag),
                     this.subreddit, new SubredditInfoResponseListener(z), new SubredditInfoErrorListener(z));
             activeInfoRequest = info;
+            com.resync.app.util.FeedTrace.add("Metadata request " + com.resync.app.util.FeedTrace.feed(subreddit));
             OAuthRequestManager.send(context, info);
             final long generation = presenterTag;
             feedHandler.postDelayed(() -> {

@@ -179,12 +179,12 @@ public class VerticalPostsFragment extends BasePostsFragment implements SwipeRef
             restoreSnackbar.dismiss();
             restoreSnackbar = null;
         }
-        recyclerView.scrollToTopInstant();
+        // Reset the old scroll only after the new data is bound, not while switching.
+        recyclerView.stopScroll();
         if (getAppBar() != null) getAppBar().setExpanded(true, false);
         BusSingleton.getBus().post(new ShowBottomNavigationEvent());
         super.changeSubreddit(str);
-        // The subreddit can choose a different layout manager during changeSubreddit.
-        recyclerView.scrollToTopInstant();
+        com.resync.app.util.FeedTrace.add("Navigation dispatched");
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -310,12 +310,14 @@ public class VerticalPostsFragment extends BasePostsFragment implements SwipeRef
         }
         int itemCount = this.adapter.getItemCount();
         this.adapter.setCursor(cursor);
+        com.resync.app.util.FeedTrace.add("Adapter rows=" + this.adapter.getItemCount()
+                + " shown=" + this.recyclerView.isShown());
         Bundle bundle3 = this.stateBundle;
         if (resetScrollOnNextFeed) {
             // A presenter reset binds a null cursor before the new data arrives.
             // Keep the reset armed until real posts have been bound.
-            this.recyclerView.scrollToTopInstant();
             if (cursor != null && this.adapter.getItemCount() > 0) {
+                this.recyclerView.scrollToTopInstant();
                 resetScrollOnNextFeed = false;
                 if (getAppBar() != null && isShownNotHidden()) {
                     getAppBar().setExpanded(true, false);

@@ -72,8 +72,71 @@ public class RedditProvider extends ContentProvider {
     public static final Uri URI_SWAP_ACCOUNTS = Uri.parse("content://com.resync.app.provider.RedditProvider/swap_accounts");
     public static final Uri URI_NEW_ACCOUNTS = Uri.parse("content://com.resync.app.provider.RedditProvider/new_accounts");
 
+    // Feed listings use an atomic writer separate from the legacy comment importer.
+    public static final Uri URI_WRITE_FEED = Uri.parse("content://com.resync.app.provider.RedditProvider/write_feed");
+
+    private int writeFeed(Uri uri, ContentValues[] values) {
+        String list = uri.getQueryParameter("list");
+        boolean replace = "1".equals(uri.getQueryParameter("replace"));
+        if (TextUtils.isEmpty(list) || values.length % 2 != 0) {
+            throw new IllegalArgumentException("Invalid feed batch");
+        }
+        SQLiteDatabase sql = database.getWritableDatabase();
+        int count = values.length / 2;
+        int inserted = 0;
+        int shared = 0;
+        sql.beginTransaction();
+        try {
+            if (replace) sql.delete("tbl_lists", "lists_id=?", new String[]{list});
+            for (int i = 0; i < count; i++) {
+                ContentValues post = new ContentValues(values[i]);
+                ContentValues membership = values[i + count];
+                String id = post.getAsString("_id");
+                if (TextUtils.isEmpty(id) || !id.equals(membership.getAsString("lists_post_id"))
+                        || !list.equals(membership.getAsString("lists_id"))) {
+                    throw new IllegalArgumentException("Invalid feed row");
+                }
+                // Never insert a duplicate with CONFLICT_FAIL and then try to recover
+                // inside the catch. Update only supplied fields on existing shared posts.
+                if (sql.insertWithOnConflict("tbl_posts", null, post, SQLiteDatabase.CONFLICT_IGNORE) == -1) {
+                    shared++;
+                    Integer type = post.getAsInteger("sync_type");
+                    if (type != null && type == 3) post.remove("sync_type");
+                    if (TextUtils.isEmpty(post.getAsString("title"))) post.remove("title");
+                    if (TextUtils.isEmpty(post.getAsString("upvote_ratio"))) post.remove("upvote_ratio");
+                    Integer views = post.getAsInteger("view_count");
+                    if (views != null && views == 0) post.remove("view_count");
+                    Integer level = post.getAsInteger("level");
+                    if (level != null && level == 0) post.remove("level");
+                    Integer comments = post.getAsInteger("num_comments");
+                    if (comments != null) {
+                        sql.execSQL("UPDATE tbl_posts SET new_comment_count=?-num_comments WHERE _id=?",
+                                new Object[]{comments, id});
+                    }
+                    post.remove("_id");
+                    if (post.size() > 0 && sql.update("tbl_posts", post, "_id=?", new String[]{id}) != 1) {
+                        throw new SQLiteException("Shared post update failed");
+                    }
+                }
+                if (sql.insertWithOnConflict("tbl_lists", null, membership, SQLiteDatabase.CONFLICT_IGNORE) != -1) inserted++;
+            }
+            if (replace && count > 0 && inserted == 0) {
+                throw new SQLiteException("Feed replacement wrote no memberships");
+            }
+            sql.setTransactionSuccessful();
+        } catch (RuntimeException error) {
+            com.resync.app.util.FeedTrace.add("DB rollback: " + error.getClass().getSimpleName());
+            throw error;
+        } finally {
+            sql.endTransaction();
+        }
+        com.resync.app.util.FeedTrace.add("DB commit rows=" + count + " shared=" + shared + " memberships=" + inserted + " replace=" + replace);
+        return inserted;
+    }
+
     @Override // android.content.ContentProvider
     public int bulkInsert(Uri uri, ContentValues[] contentValuesArr) {
+        if (URI_WRITE_FEED.getPath().equals(uri.getPath())) return writeFeed(uri, contentValuesArr);
         String str;
         String str2 = null;
         if (uri.equals(URI_RESTORE_REMOVED)) {

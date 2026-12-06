@@ -343,6 +343,8 @@ public class OAuthPostsRequest extends RedditRequest<PostsInfo> {
     @Override
     public void deliverError(VolleyError error) {
         if (isCanceled()) return;
+        com.resync.app.util.FeedTrace.add("Listing error " + (error == null ? "unknown" : error.getClass().getSimpleName())
+                + " status=" + (error == null || error.networkResponse == null ? 0 : error.networkResponse.statusCode));
         super.deliverError(error);
         if (!searchDiagnostics && !isCanceled() && (!(error instanceof EmptyFeedError) || emptyFeedRetry)) {
             String diagnostic = feedDiagnostic;
@@ -385,6 +387,8 @@ public class OAuthPostsRequest extends RedditRequest<PostsInfo> {
             JSONObject jSONObject = (getUrl().contains("submit.json?url=") && str.startsWith("[")) ? new JSONArray(str).getJSONObject(0) : new JSONObject(str);
             JSONArray jSONArray = jSONObject.getJSONObject("data").getJSONArray("children");
             Logger.verbose("Raw post count: " + jSONArray.length());
+            com.resync.app.util.FeedTrace.add("HTTP listing " + networkResponse.statusCode + " feed="
+                    + com.resync.app.util.FeedTrace.feed(subreddit) + " raw=" + jSONArray.length());
             // An empty first page of a primary feed is not a reason to delete its cache.
             // The presenter retries once; if still empty, it exposes the error and cache.
             if (primaryFeed && firstPage && jSONArray.length() == 0) {
@@ -440,6 +444,7 @@ public class OAuthPostsRequest extends RedditRequest<PostsInfo> {
             }
             Object nullObj = obj2;
             int parsedRows = arrayList.size();
+            com.resync.app.util.FeedTrace.add("Parsed rows=" + parsedRows);
             if (firstPage && jSONArray.length() > 0 && parsedRows == 0) {
                 feedDiagnostic = describeFeed(networkResponse, "No posts could be parsed; cache preserved", jSONArray.length(), 0);
                 return Response.error(new ParseError(new IllegalStateException("No listing rows parsed")));
@@ -449,13 +454,13 @@ public class OAuthPostsRequest extends RedditRequest<PostsInfo> {
             JSONObject listingData = jSONObject.getJSONObject("data");
             String nextAfter = listingData.isNull("after") ? null : listingData.optString("after", null);
             if (!isCanceled()) {
-                if (this.clearFirst) {
-                    this.context.getContentResolver().update(RedditProvider.URI_CLEAR, (ContentValues) nullObj, this.subreddit, (String[]) nullObj);
-                }
                 long jCurrentTimeMillis = System.currentTimeMillis();
                 ContentResolver contentResolver = this.context.getContentResolver();
                 Uri uri = RedditProvider.URI_MULTIPLE_POSTS;
-                int iBulkInsert = contentResolver.bulkInsert(uri, contentValuesArrA);
+                Uri writeUri = RedditProvider.URI_WRITE_FEED.buildUpon()
+                        .appendQueryParameter("list", this.subreddit)
+                        .appendQueryParameter("replace", this.clearFirst ? "1" : "0").build();
+                int iBulkInsert = contentResolver.bulkInsert(writeUri, contentValuesArrA);
                 long jCurrentTimeMillis2 = System.currentTimeMillis();
                 PostsInfo info = this.postsInfo;
                 info.networkTimeMs = networkResponse.networkTimeMs;

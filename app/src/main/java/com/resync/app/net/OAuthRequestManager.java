@@ -82,6 +82,9 @@ public final class OAuthRequestManager {
                     @Override
                     public void onToken(String jwt) {
                         if (redditRequest.isCanceled()) return;
+                        if (redditRequest instanceof com.resync.app.net.oauth.OAuthPostsRequest
+                                || redditRequest instanceof com.resync.app.net.oauth.OAuthSubredditInfoRequest)
+                            com.resync.app.util.FeedTrace.add("Token available; enqueue " + redditRequest.getClass().getSimpleName());
                         redditRequest.setToken(jwt);
                         RedditApplication.oauthRequestQueue.add(redditRequest);
                     }
