@@ -100,13 +100,9 @@ public class PostAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     public void setCursor(Cursor cursor) {
         stopItemAnimator();
         this.itemCount = cursor != null ? cursor.getCount() : 0;
-        Cursor cursor2 = this.cursor;
+        // CursorLoader owns cursor lifetime.
         this.cursor = cursor;
         notifyDataSetChanged();
-        if (cursor2 == null || cursor == null || cursor2.equals(cursor) || cursor2.isClosed()) {
-            return;
-        }
-        cursor2.close();
     }
 
     @Override // androidx.recyclerview.widget.RecyclerView.Adapter
