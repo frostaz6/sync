@@ -81,11 +81,16 @@ public final class OAuthRequestManager {
                 new com.resync.app.auth.WebSessionManager.TokenCallback() {
                     @Override
                     public void onToken(String jwt) {
+                        if (redditRequest.isCanceled()) return;
+                        if (redditRequest instanceof com.resync.app.net.oauth.OAuthPostsRequest
+                                || redditRequest instanceof com.resync.app.net.oauth.OAuthSubredditInfoRequest)
+                            com.resync.app.util.FeedTrace.add("Token available; enqueue " + redditRequest.getClass().getSimpleName());
                         redditRequest.setToken(jwt);
                         RedditApplication.oauthRequestQueue.add(redditRequest);
                     }
                     @Override
                     public void onError(String reason) {
+                        if (redditRequest.isCanceled()) return;
                         Logger.verbose("Web-session token unavailable: " + reason);
                         // No token (anon mint failed too) -> deliver an auth error so the UI shows retry.
                         redditRequest.deliverError(new com.android.volley.AuthFailureError(reason));

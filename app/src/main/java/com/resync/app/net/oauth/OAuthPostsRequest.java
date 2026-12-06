@@ -46,6 +46,46 @@ public class OAuthPostsRequest extends RedditRequest<PostsInfo> {
     private final boolean graphqlSearch;
     private final boolean graphqlNewFeed;
     private final byte[] postSearchBody;
+    private final boolean primaryFeed;
+    private final boolean firstPage;
+    private boolean emptyFeedRetry;
+    private volatile String feedDiagnostic;
+
+    public static boolean isPrimaryFeed(String name) {
+        return "frontpage".equalsIgnoreCase(name) || "all".equalsIgnoreCase(name)
+                || "popular".equalsIgnoreCase(name);
+    }
+
+    public static final class EmptyFeedError extends VolleyError {
+        EmptyFeedError() { super("Reddit returned an empty first page"); }
+    }
+
+    public void setEmptyFeedRetry(boolean retry) {
+        emptyFeedRetry = retry;
+    }
+
+    private String describeFeed(NetworkResponse response, String reason, int rawCount, int parsedCount) {
+        android.net.Uri uri = android.net.Uri.parse(getUrl());
+        StringBuilder report = new StringBuilder("ReSync feed diagnostics\n");
+        report.append("Feed: ").append(subreddit).append("\n");
+        report.append("Request: ").append(uri.getScheme()).append("://")
+                .append(uri.getHost()).append(uri.getPath()).append("\n");
+        report.append("First page: ").append(firstPage).append("\n");
+        report.append("Retry attempt: ").append(emptyFeedRetry).append("\n");
+        report.append("Result: ").append(reason).append("\n");
+        if (response != null) {
+            report.append("HTTP status: ").append(response.statusCode).append("\n");
+            report.append("Network time: ").append(response.networkTimeMs).append(" ms\n");
+            report.append("Response bytes: ").append(response.data == null ? 0 : response.data.length).append("\n");
+        } else {
+            report.append("HTTP status: unavailable\n");
+        }
+        if (rawCount >= 0) report.append("Raw posts: ").append(rawCount).append("\n");
+        if (parsedCount >= 0) report.append("Parsed rows: ").append(parsedCount).append("\n");
+        report.append("Android: ").append(android.os.Build.VERSION.RELEASE).append("\n");
+        report.append("No tokens, cookies or response bodies included.");
+        return report.toString();
+    }
 
     public OAuthPostsRequest(Context context, Object obj, String str, String str2, String str3, PostsInfo postsInfo, boolean clearFirst, boolean saveVisited, Response.Listener<PostsInfo> listener, Response.ErrorListener errorListener) {
         super(context, (MaterialPostsHelper.isSearch(str) || GraphQLPostSearch.isNewSubredditFeed(str, str3)) ? Method.POST : Method.GET,
@@ -56,6 +96,8 @@ public class OAuthPostsRequest extends RedditRequest<PostsInfo> {
         this.postsInfo = postsInfo;
         this.subreddit = str.toLowerCase(Locale.ENGLISH);
         this.clearFirst = clearFirst;
+        this.primaryFeed = isPrimaryFeed(str);
+        this.firstPage = postsInfo == null || StringUtils.isEmpty(postsInfo.after);
         this.graphqlSearch = MaterialPostsHelper.isSearch(str);
         this.graphqlNewFeed = GraphQLPostSearch.isNewSubredditFeed(str, str3);
         this.searchDiagnostics = graphqlSearch || graphqlNewFeed
@@ -286,6 +328,10 @@ public class OAuthPostsRequest extends RedditRequest<PostsInfo> {
 
     @Override
     public VolleyError parseNetworkError(VolleyError error) {
+        if (!searchDiagnostics) {
+            feedDiagnostic = describeFeed(error == null ? null : error.networkResponse,
+                    error == null ? "Unknown error" : error.getClass().getSimpleName(), -1, -1);
+        }
         if (searchDiagnostics) {
             // Snapshot the raw Volley response before the superclass may
             // replace an HTTP error with a higher-level OAuthError.
@@ -296,7 +342,16 @@ public class OAuthPostsRequest extends RedditRequest<PostsInfo> {
 
     @Override
     public void deliverError(VolleyError error) {
+        if (isCanceled()) return;
+        com.resync.app.util.FeedTrace.add("Listing error " + (error == null ? "unknown" : error.getClass().getSimpleName())
+                + " status=" + (error == null || error.networkResponse == null ? 0 : error.networkResponse.statusCode));
         super.deliverError(error);
+        if (!searchDiagnostics && !isCanceled() && (!(error instanceof EmptyFeedError) || emptyFeedRetry)) {
+            String diagnostic = feedDiagnostic;
+            if (diagnostic == null) diagnostic = describeFeed(error == null ? null : error.networkResponse,
+                    error == null ? "Unknown error" : error.getClass().getSimpleName(), -1, -1);
+            PostSearchDebugDialog.show(context, diagnostic, "Feed loading error — copy diagnostics");
+        }
         if (searchDiagnostics && !isCanceled()) {
             String diagnostic = lastSearchDiagnostic;
             if (diagnostic == null) {
@@ -332,6 +387,14 @@ public class OAuthPostsRequest extends RedditRequest<PostsInfo> {
             JSONObject jSONObject = (getUrl().contains("submit.json?url=") && str.startsWith("[")) ? new JSONArray(str).getJSONObject(0) : new JSONObject(str);
             JSONArray jSONArray = jSONObject.getJSONObject("data").getJSONArray("children");
             Logger.verbose("Raw post count: " + jSONArray.length());
+            com.resync.app.util.FeedTrace.add("HTTP listing " + networkResponse.statusCode + " feed="
+                    + com.resync.app.util.FeedTrace.feed(subreddit) + " raw=" + jSONArray.length());
+            // An empty first page of a primary feed is not a reason to delete its cache.
+            // The presenter retries once; if still empty, it exposes the error and cache.
+            if (primaryFeed && firstPage && jSONArray.length() == 0) {
+                feedDiagnostic = describeFeed(networkResponse, "Empty first page; cached posts preserved", 0, 0);
+                return Response.error(new EmptyFeedError());
+            }
             ArrayList arrayList = new ArrayList();
             Object obj2 = null;
             if (this.postsInfo.page <= 0 || !SettingsSingleton.getSettings().postDividers) {
@@ -380,21 +443,30 @@ public class OAuthPostsRequest extends RedditRequest<PostsInfo> {
                 obj2 = nullCarry;
             }
             Object nullObj = obj2;
+            int parsedRows = arrayList.size();
+            com.resync.app.util.FeedTrace.add("Parsed rows=" + parsedRows);
+            if (firstPage && jSONArray.length() > 0 && parsedRows == 0) {
+                feedDiagnostic = describeFeed(networkResponse, "No posts could be parsed; cache preserved", jSONArray.length(), 0);
+                return Response.error(new ParseError(new IllegalStateException("No listing rows parsed")));
+            }
             ContentValues[] contentValuesArrA = ContentValuesListHelper.attachListMetadata(arrayList, this.subreddit, this.postsInfo.count + 1);
+            // Validate pagination before touching the cache.
+            JSONObject listingData = jSONObject.getJSONObject("data");
+            String nextAfter = listingData.isNull("after") ? null : listingData.optString("after", null);
             if (!isCanceled()) {
-                if (this.clearFirst) {
-                    this.context.getContentResolver().update(RedditProvider.URI_CLEAR, (ContentValues) nullObj, this.subreddit, (String[]) nullObj);
-                }
                 long jCurrentTimeMillis = System.currentTimeMillis();
                 ContentResolver contentResolver = this.context.getContentResolver();
                 Uri uri = RedditProvider.URI_MULTIPLE_POSTS;
-                int iBulkInsert = contentResolver.bulkInsert(uri, contentValuesArrA);
+                Uri writeUri = RedditProvider.URI_WRITE_FEED.buildUpon()
+                        .appendQueryParameter("list", this.subreddit)
+                        .appendQueryParameter("replace", this.clearFirst ? "1" : "0").build();
+                int iBulkInsert = contentResolver.bulkInsert(writeUri, contentValuesArrA);
                 long jCurrentTimeMillis2 = System.currentTimeMillis();
                 PostsInfo info = this.postsInfo;
                 info.networkTimeMs = networkResponse.networkTimeMs;
                 info.requestDuration = jCurrentTimeMillis2 - jCurrentTimeMillis;
-                info.after = jSONObject.getJSONObject("data").getString("after");
-                this.postsInfo.count += arrayList.size();
+                info.after = nextAfter;
+                this.postsInfo.count += parsedRows;
                 this.postsInfo.page++;
                 Logger.verbose("New count:  " + this.postsInfo.count);
                 Logger.verbose("Inserted:  " + iBulkInsert);
@@ -410,7 +482,9 @@ public class OAuthPostsRequest extends RedditRequest<PostsInfo> {
                 this.context.getContentResolver().notifyChange(uri, null);
             }
             return Response.success(this.postsInfo, HttpHeaderParser.parseCacheHeaders(networkResponse));
-        } catch (JSONException e) {
+        } catch (JSONException | RuntimeException e) {
+            if (!searchDiagnostics) feedDiagnostic = describeFeed(networkResponse,
+                    "Listing parse failure: " + e.getClass().getSimpleName(), -1, -1);
             return Response.error(new ParseError(e));
         }
     }

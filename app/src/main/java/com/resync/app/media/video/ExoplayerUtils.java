@@ -21,7 +21,8 @@ import com.resync.app.util.links.LinkTypeHelper;
 /* JADX INFO: loaded from: classes3.dex */
 public final class ExoplayerUtils {
     public static MediaSource createMediaSource(String str) {
-        Logger.verbose("EXOPLAYER SOURCE: " + str);
+        str = LinkTypeHelper.isRedditVideoHls(str) ? RedditPlayback.initialUrl(str) : str;
+        Logger.verbose("EXOPLAYER SOURCE: " + RedditPlayback.redact(str));
         return LinkTypeHelper.isRedditVideoDash(str) ? new DashMediaSource.Factory(new DefaultDashChunkSource.Factory(ExoplayerFactorySingleton.getInstance().getHttpDataSourceFactory(), 1), ExoplayerFactorySingleton.getInstance().getDataSourceFactory()).createMediaSource(MediaItem.fromUri(str)) : LinkTypeHelper.isRedditVideoHls(str) ? new HlsMediaSource.Factory(ExoplayerFactorySingleton.getInstance().getDataSourceFactory()).createMediaSource(MediaItem.fromUri(str)) : new ProgressiveMediaSource.Factory(ExoplayerFactorySingleton.getInstance().getDataSourceFactory()).createMediaSource(MediaItem.fromUri(str));
     }
 
