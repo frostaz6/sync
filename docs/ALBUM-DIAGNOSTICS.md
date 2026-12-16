@@ -76,3 +76,26 @@ ID, then runs the unchanged Reddit `PostComments` GraphQL request and legacy
 comment ingestion. On HTTP 403 or 404 at the first lookup it tries `/by_id`
 once for compatibility. GraphQL failures remain separately logged under
 `ReSyncComments`. This change needs on-device testing before being merged.
+
+## 2026-12-16: GraphQL comment 403 follow-up
+
+Album parsing works on Android after changing the metadata lookup to /duplicates/,
+but comments in test APK #35 still fail with HTTP 403. A separate
+`GraphQLCommentsRequest` uses the browser-session bearer at
+`https://gql-fed.reddit.com/`; on a GraphQL 403 this experimental build now
+requests an **anonymous read-only Android token** and retries PostComments once,
+using Reddit's documented Android device/session header shape. The first choice
+for every other API call remains the user's existing web session.
+
+A new comments diagnostics v1 dialog distinguishes:
+- post metadata lookup (/duplicates then /by_id fallback),
+- GraphQL with web-session bearer,
+- anonymous Android token exchange, or
+- GraphQL with anonymous Android bearer.
+
+The UI exposes status, endpoint, failure type and stage only; never token,
+cookies, request/response body or private headers. This is not yet a verified
+fix: a 403 can also mean Reddit changed GraphQL access restrictions, and
+neither recompilation nor the prior successful album test proves acceptance.
+Test the APK from the final workflow commit and copy its comments diagnostic
+if the problem persists.
