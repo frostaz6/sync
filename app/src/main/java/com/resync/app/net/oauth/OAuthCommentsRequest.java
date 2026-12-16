@@ -80,6 +80,7 @@ public class OAuthCommentsRequest extends RedditRequest<Void> {
     public OAuthCommentsRequest(Context context, String str, String str2, String str3, String str4, boolean clearList, boolean keepNewCommentFlag, boolean rawJson, Response.Listener<Void> listener, Response.ErrorListener errorListener) {
         this(context, str, str2, str3, str4, clearList, keepNewCommentFlag, rawJson,
                 listener, errorListener, false);
+        CommentsDiagnostics.clear();
     }
 
     private OAuthCommentsRequest(Context context, String postId, String subreddit,
@@ -90,6 +91,9 @@ public class OAuthCommentsRequest extends RedditRequest<Void> {
                 listener, error -> {
                     int status = error != null && error.networkResponse != null
                             ? error.networkResponse.statusCode : -1;
+                    CommentsDiagnostics.record(byIdFallback
+                            ? "Post lookup /by_id fallback" : "Post lookup /duplicates",
+                            buildPostLookupUrl(context, postId, byIdFallback), error);
                     if (!byIdFallback && (status == 403 || status == 404)) {
                         Log.w("ReSyncComments", "Post lookup HTTP " + status
                                 + " from /duplicates/; retrying /by_id/");
@@ -171,11 +175,13 @@ public class OAuthCommentsRequest extends RedditRequest<Void> {
                                 + " returned=" + returnedId)));
             }
             postListing = listing;
+            CommentsDiagnostics.clear();
             Log.i("ReSyncComments", "Post lookup HTTP " + networkResponse.statusCode
                     + " succeeded; requesting comments via GraphQL");
             return Response.success(null, HttpHeaderParser.parseCacheHeaders(networkResponse));
         } catch (Exception e) {
             Log.e("ReSyncComments", "Could not parse post lookup", e);
+            CommentsDiagnostics.record("Parse post lookup", getUrl(), new ParseError(e));
             return Response.error(new ParseError(e));
         }
     }
