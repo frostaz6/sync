@@ -177,8 +177,14 @@ final class GraphQLCommentsRequest extends RedditRequest<Void> {
                     response.headers, false, response.networkTimeMs);
             Log.i(TAG, "GraphQL HTTP " + response.statusCode + ": "
                     + children.length() + " top-level comments");
-            CommentsDiagnostics.clear();
-            return parent.parseLegacyCommentsResponse(converted);
+            Response<Void> parsed = parent.parseLegacyCommentsResponse(converted);
+            if (parsed.isSuccess()) {
+                CommentsDiagnostics.clear();
+            } else {
+                CommentsDiagnostics.record("Ingest converted GraphQL comments", URL,
+                        parsed.error);
+            }
+            return parsed;
         } catch (Exception e) {
             Log.e(TAG, "GraphQL comments conversion failed: " + e.getMessage(), e);
             CommentsDiagnostics.record(mobileCredentials == null
