@@ -36,6 +36,9 @@ public class OAuthGalleryRequest extends RedditRequest<Gallery> {
                         Log.w(TAG, "Gallery lookup HTTP " + status + " from /duplicates/; retrying /by_id/");
                         com.resync.app.net.OAuthRequestManager.sendWithAppContext(
                                 new OAuthGalleryRequest(str, listener, errorListener, true));
+                    } else if (byIdFallback && (status == 401 || status == 403 || status == 404)) {
+                        Log.w(TAG, "Both JSON gallery routes unavailable; trying GraphQL PostsByIds");
+                        loadFromGraphQL(str, listener, errorListener);
                     } else if (errorListener != null) {
                         errorListener.onErrorResponse(error);
                     }
@@ -43,6 +46,34 @@ public class OAuthGalleryRequest extends RedditRequest<Gallery> {
         // Always test the actual network route, not an older cached album.
         setShouldCache(false);
         Log.i(TAG, "GET " + getUrl());
+    }
+
+    /**
+     * Use Reddit's PostsByIds operation when both legacy JSON post lookups
+     * are blocked. Adapt the returned Listing through the same gallery
+     * parser to preserve thumbnails, captions and existing navigation.
+     */
+    private static void loadFromGraphQL(String url,
+            Response.Listener<Gallery> listener, Response.ErrorListener errorListener) {
+        GraphQLPostLookupRequest.lookup(RedditApplication.getAppContext(),
+                getPostId(url), listing -> {
+                    OAuthGalleryRequest parser = new OAuthGalleryRequest(
+                            url, listener, errorListener, true);
+                    byte[] encoded = listing.toString().getBytes(
+                            java.nio.charset.StandardCharsets.UTF_8);
+                    NetworkResponse adapted = new NetworkResponse(200, encoded,
+                            java.util.Collections.emptyMap(), false, 0L);
+                    Response<Gallery> parsed = parser.parseNetworkResponse(adapted);
+                    if (parsed.isSuccess()) {
+                        if (listener != null) listener.onResponse(parsed.result);
+                    } else if (errorListener != null) {
+                        errorListener.onErrorResponse(parsed.error);
+                    }
+                }, error -> {
+                    Log.w(TAG, "GraphQL PostsByIds gallery fallback failed: "
+                            + (error == null ? "unknown" : error.getClass().getSimpleName()));
+                    if (errorListener != null) errorListener.onErrorResponse(error);
+                });
     }
 
     /**
