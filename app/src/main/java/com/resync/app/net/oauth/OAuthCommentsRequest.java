@@ -100,6 +100,11 @@ public class OAuthCommentsRequest extends RedditRequest<Void> {
                         OAuthRequestManager.sendWithAppContext(new OAuthCommentsRequest(
                                 context, postId, subreddit, commentId, sort, clearList,
                                 keepNewCommentFlag, rawJson, listener, errorListener, true));
+                    } else if (byIdFallback && (status == 401 || status == 403 || status == 404)) {
+                        Log.w("ReSyncComments", "Both post JSON routes blocked; "
+                                + "trying GraphQL PostsByIds for comments metadata");
+                        startGraphQLPostLookup(context, postId, subreddit, commentId, sort,
+                                clearList, keepNewCommentFlag, rawJson, listener, errorListener);
                     } else if (errorListener != null) {
                         errorListener.onErrorResponse(error);
                     }
@@ -113,6 +118,35 @@ public class OAuthCommentsRequest extends RedditRequest<Void> {
         // Never use a stale cached post listing for thread metadata.
         setShouldCache(false);
         Log.i("ReSyncComments", "Thread post GET " + getUrl());
+    }
+
+    /**
+     * GraphQL post metadata fallback. Keep the existing PostComments request
+     * and legacy ingestion: the fake parent is never enqueued as an HTTP GET.
+     */
+    private static void startGraphQLPostLookup(Context context, String postId,
+            String subreddit, String commentId, String sort, boolean clearList,
+            boolean keepNewCommentFlag, boolean rawJson, Response.Listener<Void> listener,
+            Response.ErrorListener errorListener) {
+        OAuthCommentsRequest parent = new OAuthCommentsRequest(context, postId,
+                subreddit, commentId, sort, clearList, keepNewCommentFlag, rawJson,
+                listener, errorListener, true);
+        GraphQLPostLookupRequest.lookup(context, postId, listing -> {
+            byte[] encoded = listing.toString().getBytes(
+                    java.nio.charset.StandardCharsets.UTF_8);
+            NetworkResponse network = new NetworkResponse(200, encoded,
+                    java.util.Collections.emptyMap(), false, 0L);
+            Response<Void> parsed = parent.parseNetworkResponse(network);
+            if (parsed.isSuccess()) {
+                parent.deliverResponse(null); // Enqueues PostComments GraphQL.
+            } else if (errorListener != null) {
+                errorListener.onErrorResponse(parsed.error);
+            }
+        }, error -> {
+            CommentsDiagnostics.record("GraphQL PostsByIds post metadata",
+                    "https://gql-fed.reddit.com/", error);
+            if (errorListener != null) errorListener.onErrorResponse(error);
+        });
     }
 
     /**
