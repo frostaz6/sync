@@ -4,11 +4,13 @@ import android.content.Context;
 import android.text.TextUtils;
 import android.util.Log;
 
+import com.android.volley.AuthFailureError;
 import com.android.volley.NetworkResponse;
 import com.android.volley.ParseError;
 import com.android.volley.Response;
 import com.android.volley.VolleyError;
 import com.resync.app.net.RedditRequest;
+import com.resync.app.net.OAuthRequestManager;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -19,6 +21,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.Locale;
+import java.util.Map;
 import java.util.TimeZone;
 
 /**
@@ -27,8 +30,8 @@ import java.util.TimeZone;
  * its comment forest into the legacy JSON two-listing response that Sync's
  * CommentParserHelper/PostParserHelper already understand.
  *
- * The requested post is fetched separately through /by_id by the parent
- * OAuthCommentsRequest, so its metadata remains untouched.
+ * The requested post is fetched separately through /duplicates/ by the parent
+ * OAuthCommentsRequest (/by_id fallback) so its metadata remains untouched.
  */
 final class GraphQLCommentsRequest extends RedditRequest<Void> {
     private static final String TAG = "ReSyncComments";
@@ -39,14 +42,51 @@ final class GraphQLCommentsRequest extends RedditRequest<Void> {
     private final OAuthCommentsRequest parent;
     private final String postId;
     private final byte[] requestBody;
+    private final MobileCommentsAuth.Credentials mobileCredentials;
 
     GraphQLCommentsRequest(Context context, OAuthCommentsRequest owner,
             String postId, String commentId, String sort, int commentCount) {
+        this(context, owner, postId, commentId, sort, commentCount, null);
+    }
+
+    private GraphQLCommentsRequest(Context context, OAuthCommentsRequest owner,
+            String postId, String commentId, String sort, int commentCount,
+            MobileCommentsAuth.Credentials mobileCredentials) {
         super(context, Method.POST, URL,
                 unused -> owner.deliverResponse(null),
-                owner::deliverError);
+                error -> {
+                    int status = error != null && error.networkResponse != null
+                            ? error.networkResponse.statusCode : -1;
+                    CommentsDiagnostics.record(
+                            mobileCredentials == null ? "GraphQL web-session bearer"
+                                    : "GraphQL anonymous Android bearer",
+                            URL, error);
+                    if (mobileCredentials == null && status == 403) {
+                        Log.w(TAG, "GraphQL web-session token rejected (403); retrying"
+                                + " once with an anonymous Android comments token");
+                        MobileCommentsAuth.getAsync(new MobileCommentsAuth.Callback() {
+                            @Override public void onReady(MobileCommentsAuth.Credentials credentials) {
+                                GraphQLCommentsRequest retry = new GraphQLCommentsRequest(
+                                        context, owner, postId, commentId, sort, commentCount,
+                                        credentials);
+                                retry.setToken(credentials.token);
+                                // Enqueue directly; sendWithAppContext would replace the
+                                // Android bearer with the web-session token again.
+                                OAuthRequestManager.enqueueDirect(retry);
+                            }
+                            @Override public void onFailure(String reason) {
+                                CommentsDiagnostics.recordTokenFailure(reason);
+                                owner.deliverError(new VolleyError(
+                                        "Android comments token request failed: " + reason, error));
+                            }
+                        });
+                    } else {
+                        owner.deliverError(error);
+                    }
+                });
         this.parent = owner;
         this.postId = postId;
+        this.mobileCredentials = mobileCredentials;
         try {
             JSONObject vars = new JSONObject();
             vars.put("id", "t3_" + postId);
@@ -86,6 +126,12 @@ final class GraphQLCommentsRequest extends RedditRequest<Void> {
             case "q&a": return "QA";
             default: return "CONFIDENCE";
         }
+    }
+
+    @Override public Map<String, String> getHeaders() throws AuthFailureError {
+        // The web-session token and the official Android anonymous token are
+        // intentionally isolated. Only GraphQL retries use Android headers.
+        return mobileCredentials != null ? mobileCredentials.headers() : super.getHeaders();
     }
 
     @Override public String getBodyContentType() {
@@ -131,9 +177,19 @@ final class GraphQLCommentsRequest extends RedditRequest<Void> {
                     response.headers, false, response.networkTimeMs);
             Log.i(TAG, "GraphQL HTTP " + response.statusCode + ": "
                     + children.length() + " top-level comments");
-            return parent.parseLegacyCommentsResponse(converted);
+            Response<Void> parsed = parent.parseLegacyCommentsResponse(converted);
+            if (parsed.isSuccess()) {
+                CommentsDiagnostics.clear();
+            } else {
+                CommentsDiagnostics.record("Ingest converted GraphQL comments", URL,
+                        parsed.error);
+            }
+            return parsed;
         } catch (Exception e) {
             Log.e(TAG, "GraphQL comments conversion failed: " + e.getMessage(), e);
+            CommentsDiagnostics.record(mobileCredentials == null
+                    ? "Parse GraphQL web-session response"
+                    : "Parse GraphQL Android response", URL, new ParseError(e));
             return Response.error(new ParseError(e));
         }
     }

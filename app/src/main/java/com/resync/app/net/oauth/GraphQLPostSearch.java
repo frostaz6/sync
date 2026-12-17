@@ -190,7 +190,7 @@ final class GraphQLPostSearch {
                 .toString();
     }
 
-    private static JSONObject adapt(JSONObject post) throws JSONException {
+    static JSONObject adapt(JSONObject post) throws JSONException {
         String full = post.optString("id", "");
         String id = full.startsWith("t3_") ? full.substring(3) : full;
         if (id.isEmpty()) throw new JSONException("GraphQL post missing ID");
