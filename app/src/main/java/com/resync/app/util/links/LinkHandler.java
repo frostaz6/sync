@@ -565,6 +565,8 @@ public class LinkHandler {
     }
 
     public static String getRedditVideoId(String str) {
+        String id = com.resync.app.media.video.RedditPlayback.videoId(str);
+        if (id != null) return id;
         if (TextUtils.isEmpty(str)) {
             return null;
         }

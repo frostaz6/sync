@@ -20,6 +20,7 @@ import butterknife.ButterKnife;
 import butterknife.OnClick;
 import butterknife.OnLongClick;
 import com.android.volley.VolleyError;
+import com.resync.app.net.oauth.CommentsDiagnostics;
 import com.google.android.material.appbar.AppBarLayout;
 import com.resync.app.R;
 import com.resync.app.provider.RedditProvider;
@@ -820,6 +821,27 @@ public class CommentsFragment extends RedditFragment implements CommentsView, Sw
     @Override // com.resync.app.presenters.BaseViewInterface
     public void showError(VolleyError volleyError) {
         this.loadingViewHelper.showError(volleyError);
+        // The original Volley error page only displays HTTP 403, making a
+        // blocked post lookup indistinguishable from a rejected GraphQL bearer.
+        // Show stage/endpoint/status without any cookies, token or response body.
+        String report = CommentsDiagnostics.getReport();
+        if (report != null && isAdded() && getActivity() != null
+                && !getActivity().isFinishing()) {
+            new androidx.appcompat.app.AlertDialog.Builder(requireContext())
+                    .setTitle("Comments failed to load")
+                    .setMessage(report)
+                    .setPositiveButton("Copy details", (dialog, which) -> {
+                        android.content.ClipboardManager clipboard =
+                                (android.content.ClipboardManager) requireContext()
+                                        .getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+                        if (clipboard != null) {
+                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText(
+                                    "ReSync comments diagnostics", report));
+                        }
+                    })
+                    .setNegativeButton("Close", null)
+                    .show();
+        }
     }
 
     @Override // androidx.fragment.app.Fragment

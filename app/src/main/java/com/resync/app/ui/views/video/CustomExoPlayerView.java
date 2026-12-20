@@ -46,6 +46,7 @@ import com.resync.app.internal.SyncStyleable;
 import java.io.EOFException;
 import java.util.List;
 import com.resync.app.net.OkHttpHelper;
+import com.resync.app.media.video.RedditPlayback;
 import com.resync.app.singletons.SimpleCacheSingleton;
 import com.resync.app.ui.views.video.CustomTextureView;
 import com.resync.app.ui.views.video.NewVideoInterface;
@@ -66,6 +67,7 @@ public class CustomExoPlayerView extends FrameLayout implements NewVideoInterfac
     protected boolean mHd;
     protected boolean mMute;
     protected ExoPlayer mPlayer;
+    private RedditPlayback.Session redditSession;
     protected SimpleTextureView mSimpleTextureView;
     protected String mSource;
     private OnStartListener mStartListener;
@@ -155,6 +157,8 @@ public class CustomExoPlayerView extends FrameLayout implements NewVideoInterfac
 
         @Override // com.google.android.exoplayer2.Player.Listener
         public void onPlayerError(PlaybackException playbackException) {
+            // The Reddit session reports failures only after safe, bounded recovery.
+            if (redditSession != null) return;
             CrashlyticsHelper.logEvent(6, "Video source", CustomExoPlayerView.this.getSource());
             try {
                 if (TextUtils.isEmpty(playbackException.getMessage())) {
@@ -447,7 +451,9 @@ public class CustomExoPlayerView extends FrameLayout implements NewVideoInterfac
         if (com.resync.app.util.TextUtils.isEmpty(this.mSource)) {
             return;
         }
-        deliverMessageUpdate("Source: " + this.mSource);
+        if (redditSession != null) { redditSession.close(); redditSession = null; }
+        if (mPlayer != null) { mPlayer.release(); mPlayer = null; }
+        deliverMessageUpdate("Source: " + RedditPlayback.redact(this.mSource));
         if (this.mSource.contains("v.redd.it")) {
             ExoTrackSelection.Factory trackSelectionFactory = (this.mHd || SettingsSingleton.getSettings().redditVideoQuality == 0) ? new BestVideoTrackSelection.Factory() : (SettingsSingleton.getSettings().redditVideoQuality == 1 && ConnectivityHelper.isWifiConnected()) ? new BestVideoTrackSelection.Factory() : new InlineVideoTrackSelection.Factory();
             defaultTrackSelector = new DefaultTrackSelector(getContext(), trackSelectionFactory);
@@ -466,6 +472,24 @@ public class CustomExoPlayerView extends FrameLayout implements NewVideoInterfac
             interfaceC0144ExoPlayerBuild.setVideoTextureView(customTextureView);
         } else {
             interfaceC0144ExoPlayerBuild.setVideoTextureView(this.mSimpleTextureView);
+        }
+        if (RedditPlayback.isReddit(mSource)) {
+            mPlayer.addListener(new PlayerListener());
+            mPlayer.setRepeatMode(2);
+            mPlayer.setVolume(mMute ? 0f : 1f);
+            mPlayer.setPlayWhenReady(playWhenReady);
+            redditSession = new RedditPlayback.Session(mPlayer, mSource, new RedditPlayback.Events() {
+                @Override public void update(String message) { deliverMessageUpdate(message); }
+                @Override public void failed(String diagnostics) {
+                    if (mErrorListener != null) {
+                        mErrorListener.onMessage(diagnostics);
+                        mErrorListener.onErrorCode(14);
+                        setOnErrorListener(null);
+                    }
+                }
+            });
+            redditSession.start();
+            return;
         }
         if (LinkTypeHelper.isRedditVideoHls(this.mSource)) {
             mediaSourceCreateMediaSource = new HlsMediaSource.Factory(ExoplayerFactorySingleton.getInstance().getDataSourceFactory()).createMediaSource(MediaItem.fromUri(this.mSource));
@@ -490,7 +514,6 @@ public class CustomExoPlayerView extends FrameLayout implements NewVideoInterfac
         }
         this.mPlayer.addListener(new PlayerListener());
         this.mPlayer.setRepeatMode(2);
-        OkHttpHelper.getUserAgentClient().dispatcher().cancelAll();
         this.mPlayer.prepare(mediaSourceCreateMediaSource);
         if (this.mMute) {
             mute();
@@ -515,6 +538,7 @@ public class CustomExoPlayerView extends FrameLayout implements NewVideoInterfac
 
     @Override // com.resync.app.ui.views.video.NewVideoInterface
     public void onDestroy() {
+        if (redditSession != null) { redditSession.close(); redditSession = null; }
         this.mStartListener = null;
         this.mErrorListener = null;
         this.mUpdateListener = null;
@@ -528,6 +552,7 @@ public class CustomExoPlayerView extends FrameLayout implements NewVideoInterfac
 
     @Override // com.resync.app.ui.views.video.NewVideoInterface
     public long onStop() {
+        if (redditSession != null) { redditSession.close(); redditSession = null; }
         String str = TAG;
         Logger.verbose(str, "Stopping");
         if (this.mPlayer == null) {
@@ -625,7 +650,7 @@ public class CustomExoPlayerView extends FrameLayout implements NewVideoInterfac
         this.mSource = source;
         this.mHd = hd;
         setMuted(muted);
-        Logger.verbose("Source: " + source);
+        Logger.verbose("Source: " + RedditPlayback.redact(source));
         initPlayer(false);
     }
 

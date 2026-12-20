@@ -14,6 +14,7 @@ import com.resync.app.widgets.preview.RedditImagePreview;
 import com.resync.app.widgets.preview.RedditLinkPreview;
 import com.resync.app.widgets.preview.RedditSelftextPreview;
 import com.resync.app.util.links.LinkTypeHelper;
+import com.resync.app.media.video.RedditPlayback;
 import com.resync.app.util.Logger;
 import com.resync.app.util.WebsafeUtils;
 
@@ -65,16 +66,19 @@ public final class PostPreviewHelper {
         int videoDuration;
         String videoHls;
         String videoUrl;
-        if (jSONObject.has("media")) {
-            JSONObject media = jSONObject.optJSONObject("media");
+        JSONObject media = jSONObject.optJSONObject("secure_media");
+        if (media == null || !media.has("reddit_video")) media = jSONObject.optJSONObject("media");
+        if (media != null) {
             if (media != null && media.has("reddit_video")) {
-                String hls = media.getJSONObject("reddit_video").optString("hls_url");
+                JSONObject redditVideo = media.getJSONObject("reddit_video");
+                String hls = WebsafeUtils.unescapeHtml(redditVideo.optString("hls_url"));
+                RedditPlayback.remember(rawUrl, jSONObject.optString("id"), redditVideo);
                 int duration = media.getJSONObject("reddit_video").optInt("duration");
                 videoUrl = crosspostHls;
                 videoHls = hls;
                 videoDuration = duration;
                 if (TextUtils.isEmpty(crosspostHls)) {
-                    videoUrl = media.getJSONObject("reddit_video").optString("hls_url");
+                    videoUrl = hls;
                     videoHls = hls;
                     videoDuration = duration;
                 }
@@ -92,9 +96,14 @@ public final class PostPreviewHelper {
         String mediaUrl = url;
         if (!TextUtils.isEmpty(url)) {
             mediaUrl = url;
-            if (url.contains("v.redd.it")) {
-                mediaUrl = com.resync.app.util.links.LinkHandler.getRedditVideoId(url);
-                mediaUrl = "https://v.redd.it/" + mediaUrl + "/HLSPlaylist.m3u8";
+            if (RedditPlayback.isReddit(url)) {
+                RedditPlayback.rememberPost(url, jSONObject.optString("id"));
+                // Keep the API-supplied playlist intact, including its signature.
+                if (!TextUtils.isEmpty(videoUrl) && RedditPlayback.isReddit(videoUrl)) {
+                    mediaUrl = videoUrl;
+                } else {
+                    mediaUrl = RedditPlayback.initialUrl(url);
+                }
             }
         }
 
@@ -327,11 +336,11 @@ public final class PostPreviewHelper {
                 return linkPreview3;
             }
 
-            if (mediaUrl.contains("v.redd.it") && !TextUtils.isEmpty(videoHls)) {
+            if (RedditPlayback.isReddit(mediaUrl) && !TextUtils.isEmpty(videoHls) && RedditPlayback.isReddit(videoHls)) {
                 imagePreview.url = videoHls;
                 imagePreview.videoDuration = videoDuration;
                 imagePreview.videoUrl = previewVideoUrl;
-                Logger.verbose("Video preview: " + previewVideoUrl);
+                Logger.verbose("Video preview: " + RedditPlayback.redact(previewVideoUrl));
             }
 
             return imagePreview;

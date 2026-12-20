@@ -93,6 +93,7 @@ public class PagerImageFragment extends AbstractPagerFragment {
 
     void playRedditVideo(String str) {
         if (isAttached()) {
+            com.resync.app.media.video.RedditPlayback.rememberPost(str, getPost().getId());
             this.mImageProgressBar.setVisibility(8);
             this.mImagePreview.setVisibility(8);
             getVideoView().setVisibility(0);
