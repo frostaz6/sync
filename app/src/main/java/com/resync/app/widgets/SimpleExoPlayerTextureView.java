@@ -32,6 +32,7 @@ import com.resync.app.net.OkHttpHelper;
 import com.resync.app.util.Logger;
 import com.resync.app.model.Post;
 import com.resync.app.media.video.ExoplayerUtils;
+import com.resync.app.media.video.RedditPlayback;
 
 /* JADX INFO: renamed from: lc.f */
 /* JADX INFO: compiled from: SimpleExoPlayerTextureView.java */
@@ -50,6 +51,7 @@ public class SimpleExoPlayerTextureView extends FrameLayout {
     private boolean controlsVisible;
 
     private String currentUrl;
+    private RedditPlayback.Session redditSession;
     private Player.Listener playerListener;
     private StringBuilder stringBuilder;
     private Formatter formatter;
@@ -420,12 +422,11 @@ public class SimpleExoPlayerTextureView extends FrameLayout {
             runnable.stop();
             this.timeUpdater = null;
         }
-        if (this.player.isPlaying()) {
-            this.player.stop();
-            this.player.clearMediaItems();
-            this.player.removeListener(this.playerListener);
-            Logger.verbose("SimpleExoPlayerTextureView", "Player stopped");
-        }
+        if (redditSession != null) { redditSession.close(); redditSession = null; }
+        this.player.removeListener(this.playerListener);
+        this.player.stop();
+        this.player.clearMediaItems();
+        Logger.verbose("SimpleExoPlayerTextureView", "Player stopped");
         this.currentUrl = null;
     }
 
@@ -440,7 +441,7 @@ public class SimpleExoPlayerTextureView extends FrameLayout {
     public void play(String str, boolean muted, boolean showControls) {
         this.controlsVisible = showControls;
         findViewById(R.id.control_wrapper).setVisibility(this.controlsVisible ? 0 : 4);
-        if (StringUtils.equals(this.currentUrl, str)) {
+        if (StringUtils.equals(this.currentUrl, str) && this.player.getPlayerError() == null && this.player.getPlaybackState() != Player.STATE_IDLE) {
             if (this.player.isPlaying()) {
                 return;
             }
@@ -449,20 +450,31 @@ public class SimpleExoPlayerTextureView extends FrameLayout {
         }
         Logger.verbose("SimpleExoPlayerTextureView", "Player starting");
         animate().cancel();
-        if (this.player.isPlaying()) {
-            stop();
-        }
+        stop();
+        this.timeText.setOnClickListener(null);
+        this.timeText.setClickable(false);
         this.surfaceView.getLayoutParams().width = 1;
         this.currentUrl = str;
         resetControls();
         setAlpha(0.0f);
-        OkHttpHelper.getUserAgentClient().dispatcher().cancelAll();
-        this.player.setMediaSource(ExoplayerUtils.createMediaSource(str));
-        this.player.prepare(ExoplayerUtils.createMediaSource(str), true, false);
         this.player.addListener(this.playerListener);
+        this.player.setVolume(muted ? 0f : 1f);
         this.player.setPlayWhenReady(true);
-        if (muted) {
-            this.player.setVolume(0.0f);
+        if (RedditPlayback.isReddit(str)) {
+            redditSession = new RedditPlayback.Session(player, str, new RedditPlayback.Events() {
+                @Override public void update(String message) { }
+                @Override public void failed(String diagnostics) {
+                    setAlpha(1f);
+                    controlsVisible = true;
+                    findViewById(R.id.control_wrapper).setVisibility(View.VISIBLE);
+                    timeText.setText("Video failed · details");
+                    timeText.setOnClickListener(v -> RedditPlayback.showDiagnostics(getContext(), diagnostics));
+                }
+            });
+            redditSession.start();
+        } else {
+            this.player.setMediaSource(ExoplayerUtils.createMediaSource(str));
+            this.player.prepare();
         }
     }
 
@@ -472,6 +484,12 @@ public class SimpleExoPlayerTextureView extends FrameLayout {
 
     public void play(Post post, boolean muted, boolean showControls) {
         String videoUrl = post.getVideoPreview();
+        if (RedditPlayback.isReddit(post.getUrl())) {
+            RedditPlayback.rememberPost(post.getUrl(), post.getId());
+            // Some API responses only expose the Reddit video URL, without a preview.
+            if (!RedditPlayback.isReddit(videoUrl)) videoUrl = post.getUrl();
+            RedditPlayback.rememberPost(videoUrl, post.getId());
+        }
         if (SettingsSingleton.getSettings().enhancedAutoPlay) {
             if (StringUtils.contains(post.getUrl(), "redgifs.com")) {
                 videoUrl = "https://ap.syncforreddit.com/image?url=redgifs-" + com.resync.app.util.links.LinkHandler.getGfycatId(post.getUrl());

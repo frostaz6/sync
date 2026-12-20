@@ -647,6 +647,7 @@ public class ImageViewerFragment extends RedditFragment {
     }
 
     class VideoErrorListener implements OnErrorListener {
+        private String redditDiagnostics;
 
         /* JADX INFO: renamed from: a, reason: collision with root package name */
         final /* synthetic */ String url;
@@ -664,6 +665,7 @@ public class ImageViewerFragment extends RedditFragment {
 
         @Override // com.github.chrisbanes.photoview.animation.OnErrorListener
         public void onMessage(String str) {
+            if (str != null && str.startsWith("ReSync Reddit video diagnostics")) redditDiagnostics = str;
             ImageViewerFragment.this.appendDebugLog("Error: " + str);
         }
 
@@ -671,6 +673,11 @@ public class ImageViewerFragment extends RedditFragment {
         public void onErrorCode(int errorCode) {
             ImageViewerFragment.this.showError(this.url, errorCode);
             ImageViewerFragment.this.notifyLoaded();
+            if (redditDiagnostics != null) {
+                ImageViewerFragment.this.mErrorMessage.setText("Video playback failed · tap for diagnostics");
+                ImageViewerFragment.this.mErrorMessageWrapper.setOnClickListener(view ->
+                        com.resync.app.media.video.RedditPlayback.showDiagnostics(view.getContext(), redditDiagnostics));
+            }
         }
     }
 
@@ -1175,10 +1182,10 @@ public class ImageViewerFragment extends RedditFragment {
             setupStreaming(str);
             return;
         }
-        if (str.contains("v.redd.it")) {
-            String str2 = "https://v.redd.it/" + com.resync.app.util.links.LinkHandler.getRedditVideoId(str) + "/HLSPlaylist.m3u8";
+        if (com.resync.app.media.video.RedditPlayback.isReddit(str)) {
+            com.resync.app.media.video.RedditPlayback.rememberPost(str, this.commentsUrl);
             appendDebugLog("Detected reddit streaming video");
-            setupStreaming(str2);
+            setupStreaming(str);
             return;
         }
         if (LinkTypeHelper.isTwitterVideo(str)) {
@@ -1369,7 +1376,7 @@ public class ImageViewerFragment extends RedditFragment {
 
     /* JADX INFO: Access modifiers changed from: private */
     public void showError(String str, int errorCode) {
-        GoogleAnalyticsHelper.trackEvent("Errors", "ImageViewer", errorCode + "#" + str);
+        GoogleAnalyticsHelper.trackEvent("Errors", "ImageViewer", errorCode + "#" + com.resync.app.media.video.RedditPlayback.redact(str));
         this.mImageProgressBar.hide();
         appendDebugLog(ImageErrors.getMessage(errorCode));
         this.mErrorMessage.setVisibility(0);
@@ -1434,6 +1441,7 @@ public class ImageViewerFragment extends RedditFragment {
 
     /* JADX INFO: Access modifiers changed from: private */
     public void appendDebugLog(String str) {
+        str = com.resync.app.media.video.RedditPlayback.redact(str);
         if (this.mDebugLogMessage.getText().length() > 0) {
             this.mDebugLogMessage.append("\n");
         }

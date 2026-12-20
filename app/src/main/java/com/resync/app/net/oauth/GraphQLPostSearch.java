@@ -262,6 +262,8 @@ final class GraphQLPostSearch {
             legacy.put("is_video", true);
             legacy.put("secure_media", new JSONObject().put("reddit_video",
                     new JSONObject().put("hls_url", stream.optString("hlsUrl", ""))
+                            .put("dash_url", stream.optString("dashUrl", ""))
+                            .put("fallback_url", stream.optString("fallbackUrl", ""))
                             .put("is_gif", stream.optBoolean("isGif"))));
         }
         JSONObject gallery = post.optJSONObject("gallery");
